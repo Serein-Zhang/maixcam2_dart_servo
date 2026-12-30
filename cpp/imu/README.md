@@ -107,7 +107,7 @@ python3 tools/analyze_dual_imu_bias.py runs/bias01 runs/bias02 --output bias_ana
 该校验器重算偏置、补偿值、均值/标准差，检查标定与验证时间不重叠，并核对复测确实
 复用同一份参数。绘图可选，需要 matplotlib 与 numpy。
 
-固定设置：四线 SPI mode 0、8 bit、MSB first、1 MHz；两颗均为标称 200 Hz、±4g、±500°/s。
+固定设置：四线 SPI mode 0、8 bit、MSB first、1 MHz；两颗均为标称 200 Hz、±16g、±500°/s。加速度换算按所选量程使用 32768 / 16 = 2048 LSB/g；摘要中的 `accel_range_g` 只在两路初始化成功且量程读回一致后记录，数值来自实读配置。
 
 - ICM：验证 `WHO_AM_I=0x47`，配置内部时钟、量程和 UI 滤波，按数据就绪位读取温度及六轴寄存器。数据按大端解析。
 - BMI：验证 `CHIP_ID=0x24`，调用 Bosch API 上传 8192 字节配置并检查 `INTERNAL_STATUS=1`，关闭高级节能后配置加速度计与陀螺仪。SPI 读正确处理 dummy 字节，数据按小端解析。寄存器原始陀螺仪值未施加 Bosch API 的软件跨轴修正。

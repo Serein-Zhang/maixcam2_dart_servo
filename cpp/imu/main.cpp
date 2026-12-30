@@ -109,7 +109,7 @@ int main(int argc, char **argv) {
        stationary_confirmed = false;
   Json profile;
   const Json calibration_settings = {{"odr_hz", 200},
-                                     {"accel_range_g", 4},
+                                     {"accel_range_g", kAccelRangeG},
                                      {"gyro_range_dps", 500},
                                      {"icm_gyro_lsb_per_dps", 65.5},
                                      {"bmi_gyro_lsb_per_dps", 65.536}};
@@ -128,7 +128,8 @@ int main(int argc, char **argv) {
                      "  --stationary-confirmed: validate static residual bias "
                      "(at least 10 seconds)\n"
                      "Linux/A53, SPI1 CS0 and SPI2 with A27 software CS. "
-                     "Samples +/-4g, +/-500dps, 200Hz.\n";
+                     "Samples +/-" + std::to_string(kAccelRangeG) +
+                     "g, +/-500dps, 200Hz.\n";
         return 0;
       } else if (arg == "--probe")
         probe = true;
@@ -182,10 +183,10 @@ int main(int argc, char **argv) {
       std::ifstream input(calibration_path);
       check(bool(input), "cannot open calibration file");
       input >> profile;
-      check(profile.at("schema_version") == 1 &&
-                profile.at("accepted") == true &&
-                profile.at("method") == "stationary_mean_subtraction" &&
-                profile.at("settings") == calibration_settings,
+       check(profile.at("schema_version") == 1 &&
+                 profile.at("accepted") == true &&
+                 profile.at("method") == "stationary_mean_subtraction" &&
+                 profile.at("settings") == calibration_settings,
             "incompatible calibration profile");
       (void)GyroBias::from_json(profile.at("icm42688"));
       (void)GyroBias::from_json(profile.at("bmi270"));
@@ -246,11 +247,22 @@ int main(int argc, char **argv) {
     if (!probe) {
       icm->initialize();
       bmi->initialize();
+      const int icm_accel_range_g =
+          icm->configuration.at("accel_range_g").get<int>();
+      const int bmi_accel_range_g =
+          bmi->configuration.at("accel_range_g").get<int>();
+       check(icm_accel_range_g == bmi_accel_range_g &&
+                 icm_accel_range_g == kAccelRangeG,
+             "IMU accelerometer range readbacks disagree");
+       const int accel_range_g = icm_accel_range_g;
+      report["accel_range_g"] = accel_range_g;
       report["icm_configuration"] = icm->configuration;
       report["bmi_configuration"] = bmi->configuration;
-      std::cout << "Both initialized: 200 Hz, +/-4g, +/-500dps; BMI "
-                   "configuration loaded"
-                << std::endl;
+      std::cout << "Both initialized: "
+                << icm->configuration.at("odr_hz").get<int>() << " Hz, +/-"
+                << accel_range_g << "g, +/-"
+                << icm->configuration.at("gyro_range_dps").get<int>()
+                << "dps; BMI configuration loaded" << std::endl;
       auto capture = [&](const std::string &phase, const fs::path &directory,
                          double seconds, Stream &a, Stream &b,
                          double &duration) {

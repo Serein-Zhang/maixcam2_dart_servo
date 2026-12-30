@@ -5,6 +5,20 @@
 #include <iostream>
 
 namespace dual_imu {
+static_assert(BMI2_ACC_RANGE_16G_VAL == kAccelRangeG);
+
+namespace {
+// ACCEL_CONFIG0: FS_SEL[7:5] = 000, ODR[3:0] = 0111 (200 Hz).
+constexpr uint8_t icm_accel_config = 0x07;
+constexpr uint8_t icm_gyro_config_500dps_200hz = 0x47;
+constexpr int icm_accel_range_g(uint8_t config) {
+    const unsigned fs = config >> 5;
+    return fs < 4 ? 16 >> fs : 0;
+}
+static_assert(icm_accel_range_g(icm_accel_config) == kAccelRangeG);
+static_assert((2 << BMI2_ACC_RANGE_16G) == kAccelRangeG);
+}
+
 uint8_t Icm42688::id(){return spi_.byte(0x75);}
 void Icm42688::initialize() {
     check(id()==0x47,"ICM WHO_AM_I mismatch");
@@ -14,13 +28,18 @@ void Icm42688::initialize() {
     modified_=true;
     spi_.write(0x4c,uint8_t((saved_.at(0x4c)&0xcc)|0x33)); // big endian data, SPI only
     spi_.write(0x4d,uint8_t((saved_.at(0x4d)&0xf8)|1)); // internal clock, no external CLKIN
-    spi_.write(0x4f,0x47); // +/-500 dps, 200 Hz
-    spi_.write(0x50,0x47); // +/-4 g, 200 Hz
+    spi_.write(0x4f,icm_gyro_config_500dps_200hz); // +/-500 dps, 200 Hz
+    spi_.write(0x50,icm_accel_config);
     spi_.write(0x52,0x44); // UI filters ODR/10
-    for(uint8_t reg:{0x4f,0x50})check(spi_.byte(reg)==0x47,"ICM configuration readback mismatch");
+    const auto gyro_config=spi_.byte(0x4f);
+    const auto accel_config=spi_.byte(0x50);
+    check(gyro_config==icm_gyro_config_500dps_200hz && accel_config==icm_accel_config,
+          "ICM configuration readback mismatch");
+    const int accel_range_g=icm_accel_range_g(accel_config);
+    check(accel_range_g==kAccelRangeG,"ICM accel range readback mismatch");
     spi_.write(0x4e,0x0f); // accel+gyro low noise; no writes for at least 200 us
     delay_us(60000);
-    configuration={{"who_am_i",id()},{"odr_hz",200},{"accel_range_g",4},{"gyro_range_dps",500}};
+    configuration={{"who_am_i",id()},{"odr_hz",200},{"accel_range_g",accel_range_g},{"gyro_range_dps",500}};
     configuration["self_test_config"]=spi_.byte(0x70);
     check(configuration["self_test_config"]==0,"ICM self-test excitation is enabled");
     spi_.write(0x76,4);
@@ -28,8 +47,12 @@ void Icm42688::initialize() {
         for(uint8_t reg=0x77;reg<=0x7f;++reg)configuration["user_offset_registers"].push_back(spi_.byte(reg));
     } catch(...) {spi_.write(0x76,0);throw;}
     spi_.write(0x76,0);
-    for(uint8_t reg:{0x4c,0x4d,0x4e,0x4f,0x50,0x52})
-        configuration["registers"].push_back({{"address",reg},{"value",spi_.byte(reg)}});
+    for(uint8_t reg:{0x4c,0x4d,0x4e,0x4f,0x50,0x52}) {
+        const auto value=spi_.byte(reg);
+        if(reg==0x50)check(value==accel_config,"ICM accel configuration changed during initialization");
+        if(reg==0x4f)check(value==gyro_config,"ICM gyro configuration changed during initialization");
+        configuration["registers"].push_back({{"address",reg},{"value",value}});
+    }
 }
 bool Icm42688::ready(){return (spi_.byte(0x2d)&8)!=0;}
 Sample Icm42688::read(){return decode_icm(spi_.read(0x1d,14));}
@@ -84,7 +107,7 @@ void Bmi270::initialize() {
     config[0].cfg.acc.odr=BMI2_ACC_ODR_200HZ;
     config[0].cfg.acc.bwp=BMI2_ACC_NORMAL_AVG4;
     config[0].cfg.acc.filter_perf=BMI2_PERF_OPT_MODE;
-    config[0].cfg.acc.range=BMI2_ACC_RANGE_4G;
+    config[0].cfg.acc.range=BMI2_ACC_RANGE_16G;
     config[1].cfg.gyr.odr=BMI2_GYR_ODR_200HZ;
     config[1].cfg.gyr.bwp=BMI2_GYR_NORMAL_MODE;
     config[1].cfg.gyr.filter_perf=BMI2_PERF_OPT_MODE;
@@ -96,14 +119,20 @@ void Bmi270::initialize() {
     delay_us(100000);
     bmi2_sens_config readback[2]{};readback[0].type=BMI2_ACCEL;readback[1].type=BMI2_GYRO;
     result(bmi2_get_sensor_config(readback,2,&device_),"read back BMI configuration");
-    check(readback[0].cfg.acc.odr==BMI2_ACC_ODR_200HZ && readback[0].cfg.acc.range==BMI2_ACC_RANGE_4G &&
+    check(readback[0].cfg.acc.odr==BMI2_ACC_ODR_200HZ && readback[0].cfg.acc.range==BMI2_ACC_RANGE_16G &&
           readback[1].cfg.gyr.odr==BMI2_GYR_ODR_200HZ && readback[1].cfg.gyr.range==BMI2_GYR_RANGE_500,
           "BMI ODR/range readback mismatch");
+    const int accel_range_g=2 << readback[0].cfg.acc.range;
+    check(accel_range_g==kAccelRangeG,"BMI accel range readback mismatch");
     configuration={{"chip_id",id()},{"internal_status",internal},{"config_bytes",device_.config_size},
-                   {"odr_hz",200},{"accel_range_g",4},{"gyro_range_dps",500},
+                   {"odr_hz",200},{"accel_range_g",accel_range_g},{"gyro_range_dps",500},
                    {"gyro_software_cross_axis_correction",false}};
-    for(uint8_t reg:{0x02,0x21,0x40,0x41,0x42,0x43,0x7c,0x7d})
-        configuration["registers"].push_back({{"address",reg},{"value",spi_.byte(reg,1)}});
+    for(uint8_t reg:{0x02,0x21,0x40,0x41,0x42,0x43,0x7c,0x7d}) {
+        const auto value=spi_.byte(reg,1);
+        if(reg==0x41)check((value&BMI2_ACC_RANGE_MASK)==readback[0].cfg.acc.range,
+                           "BMI accel range changed in final register snapshot");
+        configuration["registers"].push_back({{"address",reg},{"value",value}});
+    }
     check(spi_.byte(0x02,1)==0,"BMI error register nonzero after initialization");
 }
 bool Bmi270::ready(){return (spi_.byte(0x03,1)&0xc0)==0xc0;}

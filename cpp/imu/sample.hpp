@@ -5,6 +5,8 @@
 #include <vector>
 
 namespace dual_imu {
+inline constexpr int kAccelRangeG = 16;
+
 struct Sample {
     std::array<int16_t,6> raw{};
     std::array<double,6> values{}; // ax/ay/az in g; gx/gy/gz in deg/s
@@ -20,7 +22,7 @@ inline int16_t signed16(uint8_t high,uint8_t low) {
 inline void scale_sample(Sample &sample,double gyro_lsb_per_dps) {
     bool all_zero=true;
     for(size_t i=0;i<6;++i) {
-        sample.values[i]=sample.raw[i]/(i<3 ? 8192.0 : gyro_lsb_per_dps);
+        sample.values[i]=sample.raw[i]/(i<3 ? (32768.0/kAccelRangeG) : gyro_lsb_per_dps);
         all_zero &= sample.raw[i]==0;
         sample.saturated |= sample.raw[i]==-32768 || sample.raw[i]==32767;
     }
