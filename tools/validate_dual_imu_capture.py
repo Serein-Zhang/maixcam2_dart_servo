@@ -22,12 +22,30 @@ def validate(path, stationary):
     return validate_streams(path, summary, stationary)
 
 
-def validate_streams(path, summary, stationary):
-    """Validate both streams, also usable for warmup/calibration phase summaries."""
+def acceleration_scales(configuration_summary):
+    """Read and validate the two actual sensor configurations."""
+    ranges = []
+    for key in ('icm_configuration', 'bmi_configuration'):
+        try:
+            value = configuration_summary[key]['accel_range_g']
+        except (KeyError, TypeError) as exc:
+            raise ValueError(key + ': acceleration range missing') from exc
+        if isinstance(value, bool) or not isinstance(value, (int, float)) or value not in (2, 4, 8, 16):
+            raise ValueError(key + ': invalid acceleration range')
+        ranges.append(value)
+    if ranges[0] != ranges[1]:
+        raise ValueError('IMU acceleration ranges disagree')
+    return dict(zip(('icm42688', 'bmi270'), (32768 / value for value in ranges)))
+
+
+def validate_streams(path, summary, stationary, configuration_summary=None):
+    """Validate streams; phase summaries require the parent configuration summary."""
+    scales = acceleration_scales(summary if configuration_summary is None else configuration_summary)
     result = {'validated': True, 'stationary_confirmed': stationary, 'sensors': {}}
     fields = ['ax_g', 'ay_g', 'az_g', 'gx_dps', 'gy_dps', 'gz_dps', 'temp_c']
     raw_fields = ['ax_raw', 'ay_raw', 'az_raw', 'gx_raw', 'gy_raw', 'gz_raw']
     for name, gyro_divisor in [('icm42688', 65.5), ('bmi270', 65.536)]:
+        accel_lsb_per_g = scales[name]
         file = path / (name + '.csv')
         with file.open(newline='') as stream:
             rows = list(csv.DictReader(stream))
@@ -52,7 +70,7 @@ def validate_streams(path, summary, stationary):
                 value = float(row[fields[i]])
                 if not -32768 <= raw <= 32767 or not math.isfinite(value):
                     raise ValueError(name + ': non-finite or out of range sample')
-                if not math.isclose(value, raw / (8192 if i < 3 else gyro_divisor), abs_tol=1e-7):
+                if not math.isclose(value, raw / (accel_lsb_per_g if i < 3 else gyro_divisor), abs_tol=1e-7):
                     raise ValueError(name + ': conversion mismatch')
             if 'gyro_bias_applied' in row:
                 if bool(int(row['gyro_bias_applied'])) != correction['applied']:

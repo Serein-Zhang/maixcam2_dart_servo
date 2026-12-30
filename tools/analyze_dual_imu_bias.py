@@ -41,7 +41,7 @@ def analyze(run, reference_profile, training_end):
               'validation': checks, 'sensors': {}, 'phase_validation': {}}
     for phase in ('warmup', 'calibration'):
         if phase in summary['phases']:
-            result['phase_validation'][phase] = validate_streams(run / phase, summary['phases'][phase], True)
+            result['phase_validation'][phase] = validate_streams(run / phase, summary['phases'][phase], True, summary)
     for name in SENSORS:
         if summary[name]['gyro_correction']['applied'] is not True or not summary['static_validation'][name]['passed']:
             raise ValueError(name + ': correction or static validation failed')
@@ -136,7 +136,7 @@ def main():
     training_summary = json.loads((training_run / 'summary.json').read_text())
     if training_summary['cleanup_errors'] or not profile['accepted']:
         raise ValueError('Training run did not restore hardware or calibration was rejected')
-    training_check = validate_streams(training_run / 'calibration', training_summary['phases']['calibration'], True)
+    training_check = validate_streams(training_run / 'calibration', training_summary['phases']['calibration'], True, training_summary)
     training_end = {}
     for name in SENSORS:
         if not training_summary['calibration_quality'][name]['accepted']:

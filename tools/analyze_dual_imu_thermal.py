@@ -92,7 +92,24 @@ def integrate(t, y):
     return np.vstack((np.zeros(y.shape[1]), np.cumsum((y[1:]+y[:-1])*0.5*np.diff(t)[:, None], axis=0)))
 
 
-def analyze_sensor(run, name, summary, start_ns, duration, previous_profile=None):
+def acceleration_scales(summary):
+    ranges = []
+    for key in ('icm_configuration', 'bmi_configuration'):
+        try:
+            value = summary[key]['accel_range_g']
+        except (KeyError, TypeError) as exc:
+            raise ValueError(key + ': acceleration range missing') from exc
+        if isinstance(value, bool) or not isinstance(value, (int, float)) or value not in (2, 4, 8, 16):
+            raise ValueError(key + ': invalid acceleration range')
+        ranges.append(value)
+    if ranges[0] != ranges[1]:
+        raise ValueError('IMU acceleration ranges disagree')
+    return dict(zip(SENSORS, (32768 / value for value in ranges)))
+
+
+def analyze_sensor(run, name, summary, start_ns, duration, previous_profile=None, accel_scales=None):
+    if accel_scales is None:
+        accel_scales = acceleration_scales(summary)
     path = run / (name+'.csv')
     data = np.genfromtxt(path, delimiter=',', names=True, dtype=np.float64)
     require(data.ndim == 1 and len(data) > 1, name+': empty capture')
@@ -122,7 +139,7 @@ def analyze_sensor(run, name, summary, start_ns, duration, previous_profile=None
                         'unwrapped_elapsed_seconds': float(increments.sum()/25600),
                         'host_midpoint_elapsed_seconds': float(t[-1]-t[0]),
                         'meaning': 'Free-running clock, not per-sample timing or a loss counter'}
-    scales = np.array([8192.]*3 + [65.5 if name=='icm42688' else 65.536]*3)
+    scales = np.array([accel_scales[name]]*3 + [65.5 if name=='icm42688' else 65.536]*3)
     np.testing.assert_allclose(y[:, :6], raw/scales, rtol=1e-9, atol=1e-9)
     np.testing.assert_allclose(values(data, tuple('g'+a+'_corrected_dps' for a in AXES)), y[:, 3:6], atol=1e-9, rtol=1e-9)
     reported = summary[name]
@@ -336,8 +353,9 @@ def main():
             'absolute_accel_bias_identifiable':False,'sensors':{},
             'summary_sha256':hashlib.sha256((args.run/'summary.json').read_bytes()).hexdigest()}
     plots={}
+    accel_scales = acceleration_scales(summary)
     for name in SENSORS:
-        result['sensors'][name],plots[name]=analyze_sensor(args.run,name,summary,start,duration,previous)
+        result['sensors'][name],plots[name]=analyze_sensor(args.run,name,summary,start,duration,previous,accel_scales)
     candidates = [set(result['sensors'][name]['motion_candidate_5s_starts']) for name in SENSORS]
     joint = candidates[0] | candidates[1]
     result['stationarity_screen'] = {
